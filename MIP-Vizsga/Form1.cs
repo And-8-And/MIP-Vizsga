@@ -2,18 +2,17 @@
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SQLite;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text.Json;
 using System.Windows.Forms;
 
-//Varianta 1
+// Varianta 1
 
 namespace MIP_Vizsga
 {
-    
-
     public partial class Form1 : Form
     {
         private string jsonFile = "data_bookstore.json";
@@ -22,8 +21,10 @@ namespace MIP_Vizsga
         public Form1()
         {
             InitializeComponent();
+
+            InitializeTabs();
         }
-        
+
         // Json Class
         public class JsonAuthor { public string id { get; set; } public string name { get; set; } }
         public class JsonBook { public string isbn { get; set; } public string title { get; set; } public string authorId { get; set; } public int stock { get; set; } public double price { get; set; } }
@@ -53,11 +54,11 @@ namespace MIP_Vizsga
 
                 LoadAllDataIntoDataGridView();
 
-                MessageBox.Show("Adatok sikeresen importálva!", "Siker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Adatok sikeresen importalva", "Siker", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Hiba történt: " + ex.Message, "Hiba", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Hiba tortentt: " + ex.Message, "Hiba", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -151,10 +152,20 @@ namespace MIP_Vizsga
         {
             if (!File.Exists(jsonFile)) return;
             string json = File.ReadAllText(jsonFile);
-            var jsonData = JsonSerializer.Deserialize<JsonData>(json);
+            JsonData jsonData;
+
+            try
+            {
+                jsonData = JsonSerializer.Deserialize<JsonData>(json);
+            }
+            catch (Exception ex)
+            {
+                LogInvalidData("JSON parse error: " + ex.Message);
+                return;
+            }
+
             string connectionString = "Data Source=bookstore.db;Version=3;";
 
-            // Adatok átmásolása a meglévő osztályokba
             var authors = new List<Author>();
             var books = new List<Book>();
             var customers = new List<Customer>();
@@ -162,105 +173,177 @@ namespace MIP_Vizsga
             var orderItems = new List<OrderItem>();
             var payments = new List<Payment>();
 
-            // Authors
+            // AUTHORS
             foreach (var a in jsonData.authors)
             {
-                int authorId = TryParseId(a.id, "A");
-                if (authorId != -1)
+                try
                 {
-                    authors.Add(new Author { Id = authorId, Name = a.name });
+                    int authorId = TryParseId(a.id, "A");
+                    if (authorId != -1 && !string.IsNullOrEmpty(a.name))
+                    {
+                        authors.Add(new Author { Id = authorId, Name = a.name });
+                    }
+                    else
+                    {
+                        LogInvalidData($"Invalid author: {JsonSerializer.Serialize(a)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogInvalidData("Author parse error: " + ex.Message);
                 }
             }
 
-            // Books: Itt már Isbn-t használunk, nem Id-t
+            // BOOKS
             foreach (var b in jsonData.books)
             {
-                string isbn = b.isbn; // Az ISBN-t közvetlenül használjuk
-                int authorId = TryParseId(b.authorId, "A");
-                if (!string.IsNullOrEmpty(isbn) && authorId != -1)
+                try
                 {
-                    books.Add(new Book
+                    int authorId = TryParseId(b.authorId, "A");
+                    if (!string.IsNullOrEmpty(b.isbn) && authorId != -1 && b.price >= 0)
                     {
-                        Isbn = isbn, // Itt Isbn-t használunk, nem Id-t
-                        Title = b.title,
-                        AuthorId = authorId,
-                        Stock = b.stock
-                    });
-                }
-            }
-
-            // Customers
-            foreach (var o in jsonData.orders)
-            {
-                int customerId = TryParseId(o.customer.id, "C-");
-                if (customerId != -1 && !IsCustomerExists(customers, customerId))
-                {
-                    customers.Add(new Customer
-                    {
-                        Id = customerId,
-                        Name = o.customer.name
-                    });
-                }
-            }
-
-            // Orders
-            foreach (var o in jsonData.orders)
-            {
-                int orderId = TryParseId(o.id, "O");
-                int customerId = TryParseId(o.customer.id, "C-");
-                if (orderId != -1 && customerId != -1)
-                {
-                    orders.Add(new Order
-                    {
-                        Id = orderId,
-                        CustomerId = customerId,
-                        Paid = o.status == "PAID"
-                    });
-                }
-            }
-
-            // OrderItems
-            foreach (var o in jsonData.orders)
-            {
-                int orderId = TryParseId(o.id, "O");
-                if (orderId != -1)
-                {
-                    foreach (var i in o.items)
-                    {
-                        string bookId = i.isbn; // Az ISBN-t közvetlenül használjuk
-                        if (!string.IsNullOrEmpty(bookId))
+                        books.Add(new Book
                         {
-                            orderItems.Add(new OrderItem
+                            Isbn = b.isbn,
+                            Title = b.title,
+                            AuthorId = authorId,
+                            Stock = b.stock
+                        });
+                    }
+                    else
+                    {
+                        LogInvalidData($"Invalid book: {JsonSerializer.Serialize(b)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogInvalidData("Book parse error: " + ex.Message);
+                }
+            }
+
+            // CUSTOMERS
+            foreach (var o in jsonData.orders)
+            {
+                try
+                {
+                    if (o.customer == null) continue;
+                    int customerId = TryParseId(o.customer.id, "C-");
+                    if (customerId != -1 && !IsCustomerExists(customers, customerId))
+                    {
+                        customers.Add(new Customer
+                        {
+                            Id = customerId,
+                            Name = o.customer.name
+                        });
+                    }
+                    else
+                    {
+                        LogInvalidData($"Invalid customer: {JsonSerializer.Serialize(o.customer)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogInvalidData("Customer parse error: " + ex.Message);
+                }
+            }
+
+            // ORDERS
+            foreach (var o in jsonData.orders)
+            {
+                try
+                {
+                    int orderId = TryParseId(o.id, "O");
+                    int customerId = TryParseId(o.customer.id, "C-");
+                    if (orderId != -1 && customerId != -1)
+                    {
+                        orders.Add(new Order
+                        {
+                            Id = orderId,
+                            CustomerId = customerId,
+                            Paid = o.status == "PAID"
+                        });
+                    }
+                    else
+                    {
+                        LogInvalidData($"Invalid order: {JsonSerializer.Serialize(o)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogInvalidData("Order parse error: " + ex.Message);
+                }
+            }
+
+            // ORDER ITEMS
+            foreach (var o in jsonData.orders)
+            {
+                try
+                {
+                    int orderId = TryParseId(o.id, "O");
+                    if (orderId != -1)
+                    {
+                        foreach (var i in o.items)
+                        {
+                            try
                             {
-                                OrderId = orderId,
-                                BookId = bookId, // Itt BookId-ként az ISBN-t használjuk
-                                Quantity = i.qty,
-                                UnitPrice = i.unitPrice,
-                                Discount = i.discount
-                            });
+                                if (!string.IsNullOrEmpty(i.isbn))
+                                {
+                                    orderItems.Add(new OrderItem
+                                    {
+                                        OrderId = orderId,
+                                        BookId = i.isbn,
+                                        Quantity = i.qty,
+                                        UnitPrice = i.unitPrice,
+                                        Discount = i.discount
+                                    });
+                                }
+                                else
+                                {
+                                    LogInvalidData($"Invalid order item: {JsonSerializer.Serialize(i)}");
+                                }
+                            }
+                            catch (Exception exInner)
+                            {
+                                LogInvalidData("Order item parse error: " + exInner.Message);
+                            }
                         }
                     }
                 }
-            }
-
-            // Payments
-            foreach (var p in jsonData.payments)
-            {
-                int paymentId = TryParseId(p.id, "P-");
-                int paymentOrderId = TryParseId(p.orderId, "O");
-                if (paymentId != -1 && paymentOrderId != -1)
+                catch (Exception ex)
                 {
-                    payments.Add(new Payment
-                    {
-                        Id = paymentId,
-                        OrderId = paymentOrderId,
-                        Amount = p.amount,
-                        Method = p.method
-                    });
+                    LogInvalidData("Order loop error: " + ex.Message);
                 }
             }
 
-            // Adatbázisba való beszúrás
+            // PAYMENTS
+            foreach (var p in jsonData.payments)
+            {
+                try
+                {
+                    int paymentId = TryParseId(p.id, "P-");
+                    int paymentOrderId = TryParseId(p.orderId, "O");
+                    if (paymentId != -1 && paymentOrderId != -1)
+                    {
+                        payments.Add(new Payment
+                        {
+                            Id = paymentId,
+                            OrderId = paymentOrderId,
+                            Amount = p.amount,
+                            Method = p.method
+                        });
+                    }
+                    else
+                    {
+                        LogInvalidData($"Invalid payment: {JsonSerializer.Serialize(p)}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogInvalidData("Payment parse error: " + ex.Message);
+                }
+            }
+
+            // DATABASE INSERT
             using (SQLiteConnection conn = new SQLiteConnection(connectionString))
             {
                 conn.Open();
@@ -279,13 +362,13 @@ namespace MIP_Vizsga
                             cmd.ExecuteNonQuery();
                         }
 
-                        // Books: Itt Isbn-t használunk, nem Id-t
+                        // Books
                         foreach (var book in books)
                         {
                             var cmd = new SQLiteCommand(
                                 "INSERT OR IGNORE INTO Books (Isbn, Title, AuthorId, Stock) VALUES (@Isbn, @Title, @AuthorId, @Stock)",
                                 conn, transaction);
-                            cmd.Parameters.AddWithValue("@Isbn", book.Isbn); // Itt Isbn-t használunk
+                            cmd.Parameters.AddWithValue("@Isbn", book.Isbn);
                             cmd.Parameters.AddWithValue("@Title", book.Title);
                             cmd.Parameters.AddWithValue("@AuthorId", "A" + book.AuthorId);
                             cmd.Parameters.AddWithValue("@Stock", book.Stock);
@@ -315,14 +398,14 @@ namespace MIP_Vizsga
                             cmd.ExecuteNonQuery();
                         }
 
-                        // OrderItems
+                        // Order Items
                         foreach (var item in orderItems)
                         {
                             var cmd = new SQLiteCommand(
                                 "INSERT INTO OrderItems (OrderId, BookId, Quantity, UnitPrice, Discount) VALUES (@OrderId, @BookId, @Qty, @UnitPrice, @Discount)",
                                 conn, transaction);
                             cmd.Parameters.AddWithValue("@OrderId", "O" + item.OrderId);
-                            cmd.Parameters.AddWithValue("@BookId", item.BookId); // Itt BookId-ként az ISBN-t használjuk
+                            cmd.Parameters.AddWithValue("@BookId", item.BookId);
                             cmd.Parameters.AddWithValue("@Qty", item.Quantity);
                             cmd.Parameters.AddWithValue("@UnitPrice", item.UnitPrice);
                             cmd.Parameters.AddWithValue("@Discount", item.Discount);
@@ -343,16 +426,86 @@ namespace MIP_Vizsga
                         }
 
                         transaction.Commit();
-                        MessageBox.Show("Adatok sikeresen importálva!", "Siker", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                     catch (Exception ex)
                     {
                         transaction.Rollback();
-                        MessageBox.Show("Hiba az adatok importálása közben: " + ex.Message, "Hiba", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show("Hiba az adatok importálása közben: " + ex.Message, "Hiba",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
                     }
                 }
             }
+
+            GenerateSalesReport();
         }
+
+        private void GenerateSalesReport()
+        {
+            string connectionString = "Data Source=bookstore.db;Version=3;";
+            double totalSales = 0;
+            string bestSellingBook = "";
+            int bestSellingQty = 0;
+            List<(string Title, int Stock)> lowStockBooks = new List<(string, int)>();
+
+            using (SQLiteConnection conn = new SQLiteConnection(connectionString))
+            {
+                conn.Open();
+
+                string salesQuery = "SELECT SUM(Quantity * UnitPrice) FROM OrderItems";
+                using (SQLiteCommand cmd = new SQLiteCommand(salesQuery, conn))
+                {
+                    object result = cmd.ExecuteScalar();
+                    if (result != DBNull.Value && result != null)
+                        totalSales = Convert.ToDouble(result);
+                }
+
+                string bestSellerQuery = @"SELECT B.Title, SUM(OI.Quantity) AS SoldQty
+                                   FROM OrderItems OI
+                                   JOIN Books B ON OI.BookId = B.Isbn
+                                   GROUP BY B.Title
+                                   ORDER BY SoldQty DESC LIMIT 1";
+                using (SQLiteCommand cmd = new SQLiteCommand(bestSellerQuery, conn))
+                using (SQLiteDataReader reader = cmd.ExecuteReader())
+                {
+                    if (reader.Read())
+                    {
+                        bestSellingBook = reader["Title"].ToString();
+                        bestSellingQty = Convert.ToInt32(reader["SoldQty"]);
+                    }
+                }
+
+                string lowStockQuery = "SELECT Title, Stock FROM Books WHERE Stock < 5";
+                using (SQLiteCommand cmd = new SQLiteCommand(lowStockQuery, conn))
+                using (SQLiteDataReader reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        lowStockBooks.Add((reader["Title"].ToString(), Convert.ToInt32(reader["Stock"])));
+                    }
+                }
+
+                conn.Close();
+            }
+
+            string reportText = $"BOOKVERSE REPORT ({DateTime.Now.Year})\n";
+            reportText += "=======================\n";
+            reportText += $"Total sales: {totalSales:F2} EUR\n";
+            reportText += "Books below stock threshold (5):\n";
+            foreach (var (title, stock) in lowStockBooks)
+            {
+                reportText += $"- {title} ({stock} left)\n";
+            }
+            reportText += $"Best-selling: {bestSellingBook} ({bestSellingQty} units sold)\n";
+
+            File.WriteAllText("sales_report.txt", reportText);
+
+            if (richTextBox1 != null)
+            {
+                richTextBox1.Text = reportText;
+                tabControl1.SelectedTab = tabPage2;
+            }
+        }
+
 
         private void dataGridViewBooks_CellContentClick(object sender, DataGridViewCellEventArgs e)
         {
@@ -360,6 +513,89 @@ namespace MIP_Vizsga
         }
 
         private void comboBoxTables_SelectedIndexChanged(object sender, EventArgs e)
+        {
+
+        }
+
+        private void buttonSearch_Click(object sender, EventArgs e)
+        {
+            string searchText = textBoxSearch.Text.Trim();
+            string connectionString = "Data Source=bookstore.db;Version=3;";
+
+            using (SQLiteConnection conn = new SQLiteConnection(connectionString))
+            {
+                conn.Open();
+                string query = "SELECT * FROM Books WHERE Title LIKE @Search OR Isbn LIKE @Search";
+                using (SQLiteCommand cmd = new SQLiteCommand(query, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Search", "%" + searchText + "%");
+                    SQLiteDataAdapter adapter = new SQLiteDataAdapter(cmd);
+                    DataTable dt = new DataTable();
+                    adapter.Fill(dt);
+                    dataGridViewBooks.DataSource = dt;
+                }
+                conn.Close();
+            }
+        }
+
+        private void buttonRestock_Click(object sender, EventArgs e)
+        {
+            if (dataGridViewBooks.CurrentRow == null)
+            {
+                MessageBox.Show("Valassz ki egy konyvet", "Figyelmeztetes", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string isbn = dataGridViewBooks.CurrentRow.Cells["Isbn"].Value.ToString();
+            string connectionString = "Data Source=bookstore.db;Version=3;";
+
+            using (SQLiteConnection conn = new SQLiteConnection(connectionString))
+            {
+                conn.Open();
+                string updateQuery = "UPDATE Books SET Stock = Stock + 10 WHERE Isbn = @Isbn";
+                using (SQLiteCommand cmd = new SQLiteCommand(updateQuery, conn))
+                {
+                    cmd.Parameters.AddWithValue("@Isbn", isbn);
+                    cmd.ExecuteNonQuery();
+                }
+                conn.Close();
+            }
+
+            MessageBox.Show("Keszlet novelve +10-el", "Siker", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            buttonSearch_Click(null, null);
+        }
+
+        private void LogInvalidData(string message)
+        {
+            File.AppendAllText("invalid_bookstore.txt", DateTime.Now + " - " + message + Environment.NewLine);
+        }
+
+        private void InitializeTabs()
+        {
+            TabControl tabControl = new TabControl();
+            tabControl.Dock = DockStyle.Fill;
+
+            TabPage tabView = new TabPage("View");
+            DataGridView dgv = new DataGridView();
+            dgv.Dock = DockStyle.Fill;
+            dgv.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            tabView.Controls.Add(dgv);
+
+            TabPage tabReport = new TabPage("Sales Report");
+            RichTextBox rtb = new RichTextBox();
+            rtb.Dock = DockStyle.Fill;
+            rtb.ReadOnly = true;
+            rtb.BackColor = Color.WhiteSmoke;
+            tabReport.Controls.Add(rtb);
+
+            tabControl.TabPages.Add(tabView);
+            tabControl.TabPages.Add(tabReport);
+
+            this.Controls.Add(tabControl);
+        }
+
+        private void richTextBox1_TextChanged(object sender, EventArgs e)
         {
 
         }
